@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- project: hzpt-ridecode — 模块名称与描述（只给 LSPosed/npatch 列表显示，注入侧不读这些资源） -->
+<resources>
+    <string name="app_name">HZPT 乘车码修复</string>
+    <string name="xposed_description">杭州公共交通（com.dtdream.publictransit）：修复快捷入口直达乘车码失败，并在启动时给出方法扫描自检结果</string>
+</resources>
