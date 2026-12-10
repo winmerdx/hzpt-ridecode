@@ -83,7 +83,7 @@ jobs:
 
       - name: 构建 + 自检
         env:
-          LSPOSED_TOOLS: ${{ github.workspace }}/tools
+          LSPOSED_TOOLS: ${{ github.workspace }}
           XP_API_LEGACY: ${{ github.workspace }}/third_party/xposed-api/xposed-api-legacy-82.jar
           XP_API_102: ${{ github.workspace }}/third_party/xposed-api/api-102.0.0.jar
           XP_IFACE_102: ${{ github.workspace }}/third_party/xposed-api/interface-102.0.0.jar
