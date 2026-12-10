@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- project: hzpt-ridecode — 推荐作用域（包名列表）。staticScope=false 时仅作提示。 -->
+<resources>
+    <string-array name="xposedscope">
+        <item>com.dtdream.publictransit</item>
+    </string-array>
+</resources>
