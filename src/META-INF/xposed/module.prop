@@ -1,0 +1,23 @@
+# project: hzpt-ridecode (LSPosed module for com.dtdream.publictransit)
+# purpose: module metadata for the modern (libxposed) entry.
+#          Structure copied from the device-verified reference module
+#          (MailMaster/gradle-app/app/src/modern/resources/META-INF/xposed/module.prop,
+#           keys mirror Sesame-M's module.prop).
+#
+# What decides "modern" for LSPosed is the presence of META-INF/xposed/java_init.list --
+# a legacy module is not even given the XposedService binder
+# (LSPosed LSPModuleService.uidStarts: `!module.file.legacy`). This file does not take part
+# in that decision; it only declares the API requirement and the scope policy.
+#
+# staticScope=true (v1.1.1): the scope is declared statically by this module and shipped in
+# META-INF/xposed/scope.list, so the manager stops asking the user to pick the app by hand.
+# Reference wording (Sesame-M / MailMaster): "flip to true and ship scope.list".
+# Turn it back to false and drop scope.list if you ever want user-selected scope again.
+#
+# Kept ASCII-only on purpose: java.util.Properties.load() decodes with ISO-8859-1,
+# so any non-ASCII byte here would come out as mojibake.
+minApiVersion=102
+targetApiVersion=102
+staticScope=true
+exceptionMode=protective
+autoHotReload=false
