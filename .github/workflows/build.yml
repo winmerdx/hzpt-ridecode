@@ -1,0 +1,142 @@
+name: Build & Publish
+
+# 触发：
+#   1) push tag v*        → 构建 + 发布到 LSPosed 模块仓库
+#   2) 手动 workflow_dispatch → 默认只构建（publish=false），用于验证工具链
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '构建后发布到 Xposed-Modules-Repo'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODULE_REPO: Xposed-Modules-Repo/io.github.winmerdx.ridecode
+  BUILD_TOOLS: '34.0.0'
+  COMPILE_SDK: '33'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 组件
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "build-tools;${BUILD_TOOLS}" "platforms;android-${COMPILE_SDK}"
+
+      # libxposed 在 Maven Central 上只发 aar，类在 aar 内的 classes.jar 里
+      - name: 取 Xposed API jar
+        run: |
+          set -euo pipefail
+          mkdir -p tools/xposed
+          curl -fsSL -o tools/xposed/api-82.jar \
+            https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar
+          curl -fsSL -o tools/xposed/api-102.aar \
+            https://repo1.maven.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.aar
+          curl -fsSL -o tools/xposed/iface-102.aar \
+            https://repo1.maven.org/maven2/io/github/libxposed/interface/102.0.0/interface-102.0.0.aar
+          unzip -p tools/xposed/api-102.aar   classes.jar > tools/xposed/api-102.jar
+          unzip -p tools/xposed/iface-102.aar classes.jar > tools/xposed/interface-102.jar
+          ls -l tools/xposed
+
+      # 密钥来自 secrets；缺失时生成一次性密钥，仅供验证构建，产物不可发布
+      - name: 准备签名密钥
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS_SECRET: ${{ secrets.KS_PASS }}
+        run: |
+          set -euo pipefail
+          mkdir -p keystore
+          if [ -n "${KS_B64:-}" ] && [ -n "${KS_PASS_SECRET:-}" ]; then
+            printf '%s' "$KS_B64" | base64 -d > keystore/hzpt.jks
+            echo "HZPT_KS_PASS=$KS_PASS_SECRET" >> "$GITHUB_ENV"
+            echo "使用仓库配置的签名密钥"
+          else
+            PASS="ci-ephemeral-$(date +%s)"
+            keytool -genkeypair -keystore keystore/hzpt.jks -storetype PKCS12 -alias hzpt \
+              -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI-EPHEMERAL" \
+              -storepass "$PASS" -keypass "$PASS"
+            echo "HZPT_KS_PASS=$PASS" >> "$GITHUB_ENV"
+            echo "::warning::未配置 KEYSTORE_B64 / KS_PASS —— 本次用临时密钥，产物不能发布"
+          fi
+
+      - name: 构建 + 自检
+        env:
+          LSPOSED_TOOLS: ${{ github.workspace }}/tools
+          AAPT2: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/aapt2
+          D8: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/d8
+          ZIPALIGN: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/zipalign
+          APKSIGNER: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/apksigner
+          ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-33/android.jar
+          XP_API_LEGACY: ${{ github.workspace }}/tools/xposed/api-82.jar
+          XP_API_102: ${{ github.workspace }}/tools/xposed/api-102.jar
+          XP_IFACE_102: ${{ github.workspace }}/tools/xposed/interface-102.jar
+          JDK_HOME: ${{ env.JAVA_HOME }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py --clean
+          test "$(cat cache/build-status.txt)" = "0"
+          python3 scripts/verify.py
+          test "$(cat cache/verify-status.txt)" = "0"
+          sha256sum output/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hzpt-ridecode-apk
+          path: output/*.apk
+          if-no-files-found: error
+
+      # 发布：建 draft → 挂 APK（Content-Type 必须显式指定）→ 转正
+      # 顺序不能反：bot 收不到事后补传 asset 的事件
+      - name: 发布到 LSPosed 模块仓库
+        if: github.event_name == 'push' || inputs.publish == true
+        env:
+          GH_TOKEN: ${{ secrets.XPOSED_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::缺少 XPOSED_TOKEN secret，无法发布"; exit 1
+          fi
+          CODE=$(sed -n 's/^MODULE_VERSION_CODE = "\(.*\)"/\1/p' scripts/build.py)
+          NAME=$(sed -n 's/^MODULE_VERSION = "\(.*\)"/\1/p' scripts/build.py)
+          TAG="$CODE-$NAME"
+          APK=$(ls output/*.apk | head -1)
+          echo "tag=$TAG apk=$APK"
+
+          if gh api "repos/$MODULE_REPO/releases/tags/$TAG" > /dev/null 2>&1; then
+            echo "::notice::$TAG 已存在，跳过发布"; exit 0
+          fi
+
+          NOTES="$(git log -1 --pretty=%B)"
+          ID=$(gh api -X POST "repos/$MODULE_REPO/releases" \
+                 -f tag_name="$TAG" -f name="$NAME" -f target_commitish=main \
+                 -F draft=true -f body="$NOTES" --jq .id)
+
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$APK" \
+            "https://uploads.github.com/repos/$MODULE_REPO/releases/$ID/assets?name=$(basename "$APK")" \
+            > /dev/null
+
+          gh api -X PATCH "repos/$MODULE_REPO/releases/$ID" -F draft=false --jq .html_url
+          echo "已发布：https://github.com/$MODULE_REPO/releases/tag/$TAG"
