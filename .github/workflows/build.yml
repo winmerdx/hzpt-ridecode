@@ -1,8 +1,8 @@
 name: Build & Publish
 
 # 触发：
-#   1) push tag v*        → 构建 + 发布到 LSPosed 模块仓库
-#   2) 手动 workflow_dispatch → 默认只构建（publish=false），用于验证工具链
+#   1) push tag v*           → 构建 + 发布到 LSPosed 模块仓库
+#   2) workflow_dispatch     → 默认只构建（publish=false），用于验证工具链
 on:
   push:
     tags: ['v*']
@@ -22,8 +22,6 @@ concurrency:
 
 env:
   MODULE_REPO: Xposed-Modules-Repo/io.github.winmerdx.ridecode
-  BUILD_TOOLS: '34.0.0'
-  COMPILE_SDK: '33'
 
 jobs:
   build:
@@ -36,12 +34,31 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: 安装 SDK 组件
+      # 不用 setup-android 动作：runner 自带 SDK，缺什么补什么，工具路径写进 GITHUB_ENV
+      - name: 准备 Android SDK 工具
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "build-tools;${BUILD_TOOLS}" "platforms;android-${COMPILE_SDK}"
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK"
+          SDKMGR="$(command -v sdkmanager || echo "$SDK/cmdline-tools/latest/bin/sdkmanager")"
+          need=()
+          [ -d "$SDK/build-tools/34.0.0" ] || need+=("build-tools;34.0.0")
+          [ -f "$SDK/platforms/android-33/android.jar" ] || need+=("platforms;android-33")
+          if [ ${#need[@]} -gt 0 ]; then
+            echo "安装: ${need[*]}"
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            "$SDKMGR" --install "${need[@]}"
+          fi
+          BT="$SDK/build-tools/34.0.0"
+          {
+            echo "AAPT2=$BT/aapt2"
+            echo "D8=$BT/d8"
+            echo "ZIPALIGN=$BT/zipalign"
+            echo "APKSIGNER=$BT/apksigner"
+            echo "ANDROID_JAR=$SDK/platforms/android-33/android.jar"
+          } >> "$GITHUB_ENV"
+          ls -l "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" \
+                 "$SDK/platforms/android-33/android.jar"
 
       # libxposed 在 Maven Central 上只发 aar，类在 aar 内的 classes.jar 里
       - name: 取 Xposed API jar
@@ -82,11 +99,6 @@ jobs:
       - name: 构建 + 自检
         env:
           LSPOSED_TOOLS: ${{ github.workspace }}/tools
-          AAPT2: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/aapt2
-          D8: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/d8
-          ZIPALIGN: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/zipalign
-          APKSIGNER: ${{ env.ANDROID_SDK_ROOT }}/build-tools/34.0.0/apksigner
-          ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-33/android.jar
           XP_API_LEGACY: ${{ github.workspace }}/tools/xposed/api-82.jar
           XP_API_102: ${{ github.workspace }}/tools/xposed/api-102.jar
           XP_IFACE_102: ${{ github.workspace }}/tools/xposed/interface-102.jar
