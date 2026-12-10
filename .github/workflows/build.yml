@@ -60,21 +60,6 @@ jobs:
           ls -l "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" \
                  "$SDK/platforms/android-33/android.jar"
 
-      # libxposed 在 Maven Central 上只发 aar，类在 aar 内的 classes.jar 里
-      - name: 取 Xposed API jar
-        run: |
-          set -euo pipefail
-          mkdir -p tools/xposed
-          curl -fsSL -o tools/xposed/api-82.jar \
-            https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar
-          curl -fsSL -o tools/xposed/api-102.aar \
-            https://repo1.maven.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.aar
-          curl -fsSL -o tools/xposed/iface-102.aar \
-            https://repo1.maven.org/maven2/io/github/libxposed/interface/102.0.0/interface-102.0.0.aar
-          unzip -p tools/xposed/api-102.aar   classes.jar > tools/xposed/api-102.jar
-          unzip -p tools/xposed/iface-102.aar classes.jar > tools/xposed/interface-102.jar
-          ls -l tools/xposed
-
       # 密钥来自 secrets；缺失时生成一次性密钥，仅供验证构建，产物不可发布
       - name: 准备签名密钥
         env:
@@ -99,9 +84,9 @@ jobs:
       - name: 构建 + 自检
         env:
           LSPOSED_TOOLS: ${{ github.workspace }}/tools
-          XP_API_LEGACY: ${{ github.workspace }}/tools/xposed/api-82.jar
-          XP_API_102: ${{ github.workspace }}/tools/xposed/api-102.jar
-          XP_IFACE_102: ${{ github.workspace }}/tools/xposed/interface-102.jar
+          XP_API_LEGACY: ${{ github.workspace }}/third_party/xposed-api/xposed-api-legacy-82.jar
+          XP_API_102: ${{ github.workspace }}/third_party/xposed-api/api-102.0.0.jar
+          XP_IFACE_102: ${{ github.workspace }}/third_party/xposed-api/interface-102.0.0.jar
           JDK_HOME: ${{ env.JAVA_HOME }}
         run: |
           set -euo pipefail
