@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  project : hzpt-ridecode (LSPosed module for com.dtdream.publictransit)
+  purpose : 模块身份 + 双入口描述符。清单本身没有 Activity —— 模块不提供界面。
+  input   : res/（strings/arrays/drawable）+ assets/xposed_init + META-INF/xposed/*
+  output  : aapt2 link 的输入；LSPosed/npatch 读取 xposed* meta-data 与 scope
+
+  描述符布局（与已验证的同源实现逐字一致）：
+    legacy  → assets/xposed_init        （一行类名，npatch / 旧框架走这条）
+    modern  → META-INF/xposed/java_init.list + module.prop（LSPosed 2.2.x 走这条）
+  两个都在同一个 APK 里，因此两套框架各取所需；重复调用由 Injector 的幂等守卫挡住。
+
+  没有 launcher activity 是刻意的：需求是「不写模块 App 界面」，LSPosed 的模块列表
+  只需要 包名 + label + icon + xposedmeta，不需要可启动的 Activity。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.winmerdx.ridecode">
+
+    <!-- Android 11+ 默认看不到其它包；这里只需要读目标 App 的 versionCode 用于弹窗与戳。
+         少声明一条，就少一次「查不到 / 读版本失败」的误报。 -->
+    <queries>
+        <package android:name="com.dtdream.publictransit" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true">
+
+        <!-- ① 让框架把本包识别为 Xposed 模块 -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+
+        <!-- ② 模块描述（LSPosed 列表里显示的副标题） -->
+        <meta-data
+            android:name="xposeddescription"
+            android:value="@string/xposed_description" />
+
+        <!-- ③ API 等级。modern 侧真正生效的是 META-INF/xposed/module.prop 的 minApiVersion，
+             这里与它保持 102 一致；npatch 侧若校验此值过于严格，把它降到 82 即可（不影响 modern）。 -->
+        <meta-data
+            android:name="xposedminversion"
+            android:value="102" />
+
+        <!-- ④ 推荐作用域（仅作提示，staticScope=false 时最终由用户在管理器里勾选） -->
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposedscope" />
+    </application>
+</manifest>
