@@ -209,16 +209,26 @@ public final class Hooker {
                     ScanReport.REASON_DISABLED, "本次构建刻意关闭，不是故障");
         }
         Class<?> cls = null;
-        try {
-            cls = findClass(t.className, cl);
-        } catch (Throwable x) {
-            return entry(t, ScanReport.STATUS_ERROR, "类加载异常: " + Log.brief(x),
-                    ScanReport.REASON_INTERNAL, "反射加载类时抛异常，请附日志反馈");
+        String usedClass = null;
+        String[] candidates = Targets.candidateClassNames(t, report == null ? -1 : report.appVersionCode);
+        for (int i = 0; i < candidates.length; i++) {
+            try {
+                Class<?> c = findClass(candidates[i], cl);
+                if (c != null) {
+                    cls = c;
+                    usedClass = candidates[i];
+                    break;
+                }
+            } catch (Throwable x) {
+                return entry(t, ScanReport.STATUS_ERROR, "类加载异常: " + Log.brief(x),
+                        ScanReport.REASON_INTERNAL, "反射加载类时抛异常，请附日志反馈");
+            }
         }
         if (cls == null) {
             return entry(t, ScanReport.STATUS_MISSING, shortClass(t.className),
                     ScanReport.REASON_CLASS_MISSING,
-                    "App 可能已更新（当前 " + appVersion(report) + "），类可能改名/移除，请反馈版本号");
+                    "App 可能已更新（当前 " + appVersion(report) + "，适配 " + adaptation(report)
+                            + "），已试候选 " + join(candidates) + "；请把版本号反馈给作者");
         }
         if (FORBIDDEN.contains(t.methodName)) {
             return entry(t, ScanReport.STATUS_ERROR, "拒绝挂钩对象契约方法",
@@ -226,8 +236,11 @@ public final class Hooker {
         }
 
         Method[] methods;
+        // v1.0.2：参数类型也可能被自愈改写（3.5.13 的 ib.z → hb.x），所以按「有效参数」解析
+        String[] effectiveParams = Targets.effectiveParamTypes(
+                t, report == null ? -1 : report.appVersionCode);
         try {
-            methods = resolveMethods(cls, t, cl);
+            methods = resolveMethods(cls, t, cl, effectiveParams);
         } catch (Throwable x) {
             return entry(t, ScanReport.STATUS_ERROR, "解析方法异常: " + Log.brief(x),
                     ScanReport.REASON_INTERNAL, "反射解析方法时抛异常，请附日志反馈");
@@ -272,6 +285,10 @@ public final class Hooker {
         String detail = methods.length == 1
                 ? signature(methods[0])
                 : (methods.length + " 个重载");
+        if (usedClass != null && !usedClass.equals(t.className)) {
+            // 走的是版本表 / 别名：日志里要看得见「实际命中哪个名字」，排障时不用再猜。
+            detail = detail + " 〔候选 " + usedClass + "〕";
+        }
         return entry(t, ScanReport.STATUS_HOOKED, detail, ScanReport.REASON_OK, null);
     }
 
@@ -287,6 +304,26 @@ public final class Hooker {
             return "?";
         }
         return report.appVersionName + "/" + report.appVersionCode;
+    }
+
+    /** 这一版的适配状态（表精确命中 / 未适配但别名兜底 / 未知）。 */
+    private static String adaptation(ScanReport report) {
+        return TargetTable.label(report == null ? -1 : report.appVersionCode);
+    }
+
+    /** "lb.j,mb.j" —— 失败时把试过的候选都写出来，用户反馈一次就够。 */
+    private static String join(String[] names) {
+        if (names == null || names.length == 0) {
+            return "（无）";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < names.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(names[i]);
+        }
+        return sb.toString();
     }
 
     private static String shortClass(String className) {
@@ -323,11 +360,12 @@ public final class Hooker {
      *  length == 0        → 精确零参
      *  否则               → 精确签名；若失败且只有一个同名方法，就用它并记一笔
      */
-    private static Method[] resolveMethods(Class<?> cls, Targets.Target t, ClassLoader cl) {
-        if (t.paramTypes == null) {
+    private static Method[] resolveMethods(Class<?> cls, Targets.Target t, ClassLoader cl,
+                                           String[] paramTypes) {
+        if (paramTypes == null) {
             return byName(cls, t.methodName);
         }
-        Class<?>[] types = resolveTypes(t.paramTypes, cl);
+        Class<?>[] types = resolveTypes(paramTypes, cl);
         if (types != null) {
             try {
                 Method m = cls.getDeclaredMethod(t.methodName, types);
