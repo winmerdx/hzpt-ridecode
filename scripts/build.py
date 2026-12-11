@@ -33,8 +33,8 @@ LOGS = os.path.join(BASE, "logs")
 # v1.0.0（2026-12-09）：**对外正式版**。内部迭代号 1.0.0–1.8.1（versionCode 1–12）全部作废，
 # 正式版从 versionName 1.0.0 / versionCode 1 重新起算 —— 这是操作方明确要求的编号方式。
 # 代价写在 docs/03 与 docs/14：手机上的 1.8.1（code 12）**不能覆盖升级**，必须先卸载旧模块。
-MODULE_VERSION = "1.0.0"
-MODULE_VERSION_CODE = "1"
+MODULE_VERSION = "1.1.1"
+MODULE_VERSION_CODE = "6"
 MIN_SDK = "23"
 TARGET_SDK = "33"
 APK_BASENAME = "HZPT-RideCodeFix"
