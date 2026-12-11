@@ -358,7 +358,13 @@ def main():
                "io.github.winmerdx.ridecode.SettingsPanel$DismissListener",
                # v1.0.0：重新扫描改为「面板不关、扫描弹窗叠在上面」，关掉弹窗后回调它刷新
                #         「最近扫描」一行
-               "io.github.winmerdx.ridecode.SettingsPanel$RefreshRecent"]
+               "io.github.winmerdx.ridecode.SettingsPanel$RefreshRecent",
+               # v1.0.1 版本自愈：版本表（目标 App versionCode → 混淆类名）
+               "io.github.winmerdx.ridecode.TargetTable",
+               # v1.0.2 运行期自愈：dex 索引器 + 指纹解析器
+               "io.github.winmerdx.ridecode.DexIndex",
+               "io.github.winmerdx.ridecode.DexIndex$ClassInfo",
+               "io.github.winmerdx.ridecode.SelfHeal"]
         missing = [c for c in own if c not in names_defined]
         if missing:
             fail("模块类缺失", ",".join(missing))
@@ -442,7 +448,18 @@ def main():
             ("T1-G", "层号（弹窗 G 一行）"),
             ("阻断后台超时重启", "G 层标题 + 日志前缀"),
             ("mb.j", "G 层目标类（后台超时重启判定）"),
-            ("background_time", "目标 App 记「上次进后台时间戳」的 prefs 键"),
+            # ---- v1.0.1 版本自愈：3.5.13 里同一实现的另一个名字 + 适配状态词
+            ("lb.j", "G 层候选类名（3.5.13 的同一个 c()V，docs/16）"),
+            ("lb.k", "登录门候选类名（3.5.13 的 lb.k#d()）"),
+            ("hb.x", "T1-A 事件参数类型的 3.5.13 版本（版本表 eventParam）"),
+            ("未适配", "版本表未命中时的显式状态词（不再假装适配了）"),
+            ("别名兜底", "未适配版本的状态后缀"),
+            ("adapt=", "扫描摘要行里的适配状态字段"),
+            ("〔候选 ", "命中候选名时日志里标注实际用的名字"),
+            # ---- v1.0.2 运行期自愈：dex 索引 + 指纹键
+            ("onProfileSignOff", "登录门指纹：退出登录调用（lb.k/mb.k 都调它）"),
+            ("heal.", "自愈结果的 prefs 键前缀"),
+            ("hzpt-selfheal", "自愈线程名（日志里能看见）"),            ("background_time", "目标 App 记「上次进后台时间戳」的 prefs 键"),
             ("show_splash_interval_time", "目标 App 的重启阈值键（秒，服务端下发）"),
             ("已阻止后台超时重启（停留乘车码）", "G 层首次阻断的 Toast 文案"),
             ("T.bg.restart", "G 层阻断时补的 TRACE 打点 id"),
@@ -720,6 +737,57 @@ def main():
             fail("源码里还有已删层的标识符（悬空引用）", ",".join(left))
         else:
             ok("%d 个已删标识符在源码里彻底消失（无悬空引用）" % len(gone))
+
+        # ---- v1.0.1 版本自愈：候选类名 + 版本表必须都在源码里（docs/16、docs/17）
+        if ".withAliases(" in targets_txt and "lb.j" in targets_txt:
+            ok("G 层登记了候选类名（withAliases 含 lb.j）")
+        else:
+            fail("G 层没有候选类名（版本自愈失效：混淆名一换就 MISSING）")
+        try:
+            with open(os.path.join(src_dir, "TargetTable.java"), "r", encoding="utf-8") as f:
+                table_txt = f.read()
+            need = ["CODE_313 = 110", "CODE_314 = 111",
+                    '"lb.j"', '"mb.j"', '"lb.k"', '"mb.k"', '"hb.x"', '"ib.z"',
+                    "eventParam"]
+            missing_tbl = [n for n in need if n not in table_txt]
+            if missing_tbl:
+                fail("版本表内容不全", ",".join(missing_tbl))
+            else:
+                ok("版本表含 110/111 两版与四个混淆名", "TargetTable.java")
+            if "known(" in table_txt and "label(" in table_txt:
+                ok("版本表提供 known()/label()（未适配版本可被显式标注）")
+            else:
+                fail("版本表缺 known()/label()")
+        except Exception as e:                  # noqa: BLE001
+            fail("读 TargetTable.java 失败: %s" % e)
+
+        # ---- v1.0.2 运行期自愈：索引器 + 指纹解析器 + 接线点都必须真的在
+        try:
+            with open(os.path.join(src_dir, "DexIndex.java"), "r", encoding="utf-8") as f:
+                dex_txt = f.read()
+            with open(os.path.join(src_dir, "SelfHeal.java"), "r", encoding="utf-8") as f:
+                heal_txt = f.read()
+            if "assets/npatch/origin.apk" in dex_txt and "0x1A" in dex_txt:
+                ok("DexIndex 能解 npatch 内嵌包 + 解 const-string 指令")
+            else:
+                fail("DexIndex 缺 npatch origin 处理或 const-string 解码")
+            if ("background_time" in heal_txt and "onProfileSignOff" in heal_txt
+                    and "hzpt-selfheal" in heal_txt):
+                ok("SelfHeal 带 G/L 两条指纹，并在独立守护线程里跑")
+            else:
+                fail("SelfHeal 指纹或线程缺失")
+            if "SelfHeal.classNameFor(" in targets_txt and "SelfHeal.paramFor(" in targets_txt:
+                ok("Targets 把自愈结果接进了候选链（类名 + 参数类型）")
+            else:
+                fail("Targets 没接自愈结果")
+            with open(os.path.join(src_dir, "Hooker.java"), "r", encoding="utf-8") as f:
+                hooker_txt = f.read()
+            if "effectiveParamTypes" in hooker_txt:
+                ok("Hooker 用「有效参数类型」解析方法（自愈可改写 A 层参数）")
+            else:
+                fail("Hooker 没用 effectiveParamTypes")
+        except Exception as e:                  # noqa: BLE001
+            fail("运行期自愈源码检查失败: %s" % e)
     except Exception as e:                      # noqa: BLE001
         fail("源码一致性检查失败: %s" % e)
 
