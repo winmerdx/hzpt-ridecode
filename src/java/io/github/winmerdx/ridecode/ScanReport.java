@@ -478,13 +478,41 @@ public final class ScanReport {
 
     /* ------------------------------------------------------------ 文本 */
 
+    /**
+     * 运行期自愈的一小段状态（v1.0.2）：ok / 缓存 / 未命中 / 失败 / 进行中。
+     * 详细结果在 `HZPT: heal: …` 日志里，这里只给面板与摘要行用。
+     */
+    public String shortHeal() {
+        String s = SelfHeal.statusText();
+        if (s == null || s.length() == 0 || s.startsWith("待定")) {
+            return "待定";
+        }
+        if (s.startsWith("ok(")) {
+            return "ok";
+        }
+        if (s.startsWith("跳过")) {
+            return "跳过";
+        }
+        if (s.indexOf("已有映射") >= 0) {
+            return "缓存";
+        }
+        if (s.startsWith("失败")) {
+            return "失败";
+        }
+        if (s.indexOf("未命中") >= 0) {
+            return "未命中";
+        }
+        return "进行中";
+    }
+
     /** 一行摘要，进日志用。 */
-    public String summaryLine() {
-        return "scan: rounds=" + scanRounds
+    public String summaryLine() {        return "scan: rounds=" + scanRounds
                 + " processed=" + processed
                 + " hooked=" + hookedCount()
                 + " missingRequired=" + missingRequiredCount()
                 + " disabled=" + count(STATUS_DISABLED)
+                + " adapt=" + TargetTable.label(appVersionCode)
+                + " heal=" + shortHeal()
                 + " ms=" + scanMs;
     }
 
@@ -504,7 +532,9 @@ public final class ScanReport {
                 .append(frameworkName).append(' ').append(frameworkVersion)
                 .append(" · API ").append(apiVersion).append('\n');
         sb.append("目标：").append(packageName).append(' ')
-                .append(appVersionName).append(" (").append(appVersionCode).append(")\n");
+                .append(appVersionName).append(" (").append(appVersionCode).append(")")
+                .append(" · 适配 ").append(TargetTable.label(appVersionCode))
+                .append(" · 自愈 ").append(shortHeal()).append('\n');
         sb.append("进程：").append(processName)
                 .append(mainProcess ? "（主进程）" : "（子进程，业务钩子不挂）").append('\n');
         sb.append("模块：").append(moduleVersion).append(" (code ")
