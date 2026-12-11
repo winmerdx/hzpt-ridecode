@@ -57,21 +57,70 @@ public final class Log {
         } catch (Throwable ignored) {
             // 日志失败绝不向上传播
         }
-        // sink 2：框架日志（LSPosed 模块日志 / npatch 日志）。未注入时是空操作。
-        try {
-            HookApi.log(level, text, t);
-        } catch (Throwable ignored) {
-            // 同上
+        // sink 2：框架日志（LSPosed 模块日志 / npatch 日志）。
+        // v1.1.0 起**只镜像排障必需的行**（白名单 + 所有 W/E）：
+        //   · 以前每行都镜像，一次冷启动 ~305 行里 135 行是重复镜像（TRACE/逐项 SCAN 占大头）；
+        //   · 现在 TRACE 与逐项 ✅/⚠️/❌ 只进 logcat（`adb logcat -s HZPT` 照样全有），
+        //     管理器里那份日志只留里程碑，用户贴图/贴日志也更短。
+        if (shouldMirror(level, text)) {
+            try {
+                HookApi.log(level, text, t);
+            } catch (Throwable ignored) {
+                // 同上
+            }
         }
     }
 
+    /** 需要同时进框架日志（管理器里那份）的 INFO 行前缀白名单。 */
+    private static final String[] MIRROR_PREFIXES = {
+            "HZPT: bootstrap:", "HZPT: inject:", "HZPT: modern:", "HZPT: legacy:",
+            "HZPT: scan: ", "HZPT: heal:", "HZPT: login:", "HZPT: toast:",
+            "HZPT: dialog:", "HZPT: panel:", "HZPT: entry:", "HZPT: prefs:",
+            "HZPT: SCAN: —— ", "HZPT: SCAN: target"};
+
+    private static boolean shouldMirror(int level, String text) {
+        if (level >= WARN) {
+            return true;                        // 警告与错误永远镜像
+        }
+        for (int i = 0; i < MIRROR_PREFIXES.length; i++) {
+            if (text.startsWith(MIRROR_PREFIXES[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 反射拿 android.util.Log 的方法 —— **缓存**。
+     *
+     * v1.1.0 修：以前每条日志都 `Class.forName("android.util.Log").getMethod(...)` 一次，
+     * 一次冷启动 300+ 行就是 300+ 次反射查找。现在按级别缓存，只查一次。
+     */
+    private static volatile java.lang.reflect.Method sLogI;
+    private static volatile java.lang.reflect.Method sLogW;
+    private static volatile java.lang.reflect.Method sLogE;
+
     private static java.lang.reflect.Method logcat(int level) {
+        java.lang.reflect.Method cached =
+                level >= ERROR ? sLogE : (level >= WARN ? sLogW : sLogI);
+        if (cached != null) {
+            return cached;
+        }
         String name = level >= ERROR ? "e" : (level >= WARN ? "w" : "i");
+        java.lang.reflect.Method m;
         try {
-            return Class.forName("android.util.Log").getMethod(name, String.class, String.class);
+            m = Class.forName("android.util.Log").getMethod(name, String.class, String.class);
         } catch (Throwable ignored) {
             return null;
         }
+        if (level >= ERROR) {
+            sLogE = m;
+        } else if (level >= WARN) {
+            sLogW = m;
+        } else {
+            sLogI = m;
+        }
+        return m;
     }
 
     /** 供 ScanReport 等拼文本用：把异常压成一行，避免多行污染弹窗。 */
