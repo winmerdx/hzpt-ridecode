@@ -74,10 +74,10 @@ public final class LoginState {
         String level;
         String why;
 
-        Boolean gate = probeLoginGate();                 // ① !mb.k#d()
+        Boolean gate = probeLoginGate();                 // ① !<loginClass>#d()（v1.0.1 起多候选）
         if (gate != null) {
             value = gate.booleanValue();
-            level = "①mb.k#d()";
+            level = "①" + gateClassSimple() + "#d()";
             why = value ? "user_id!=0（d() 返回 false）" : "user_id==0（d() 返回 true，需要登录）";
         } else {
             Boolean token = probeTokenPrefs();           // ② prefs 里的 token
@@ -118,19 +118,67 @@ public final class LoginState {
         return (v ? "已登录" : "未登录") + "（" + sLevel + "）";
     }
 
-    /* ------------------------------------------------------------ ① mb.k#d() */
+    /* ------------------------------------------------------------ ① <loginClass>#d() */
+
+    /** ①级实际命中的类名（v1.0.1：3.5.14 是 mb.k，3.5.13 是 lb.k）。 */
+    private static volatile String sGateClass = null;
+
+    /** 弹窗/日志里只显示末段：mb.k / lb.k。 */
+    private static String gateClassSimple() {
+        String n = sGateClass;
+        if (n == null || n.length() == 0) {
+            return "mb.k";
+        }
+        int dot = n.lastIndexOf('.');
+        return dot < 0 ? n : n.substring(dot + 1);
+    }
+
+    /** 目标 App 的 versionCode（拿不到就 -1，候选表会退回固定顺序）。 */
+    private static int appVersionCode() {
+        Context ctx = sContext;
+        if (ctx == null) {
+            return -1;
+        }
+        try {
+            android.content.pm.PackageInfo pi = ctx.getPackageManager()
+                    .getPackageInfo(Targets.TARGET_PACKAGE, 0);
+            return pi == null ? -1 : pi.versionCode;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
 
     /**
-     * 反射调 mb.k#d()Z，按 !d() 解释。
+     * 反射调登录门的 `d()Z`，按 `!d()` 解释。
      *
-     * @return null = 这一级拿不到（类没有/单例拿不到/调用失败），调用方继续降级
+     * <p>v1.0.1：类名不再写死。按「版本表 → 3.5.14 名 → 3.5.13 名」逐个试，
+     * 命中哪个记在 {@link #sGateClass} 里 —— 混淆名一换版本就换（mb→lb），
+     * 但这一级的语义（`d()` 为 true 表示需要登录）两版完全一致（docs/16 §2）。
+     *
+     * @return null = 这一级拿不到（所有候选都没有/单例拿不到/调用失败），调用方继续降级
      */
     private static Boolean probeLoginGate() {
-        try {
-            Class<?> k = Hooker.findClass("mb.k", sClassLoader);
+        String[] names = Targets.loginClassCandidates(appVersionCode());
+        for (int i = 0; i < names.length; i++) {
+            Class<?> k = Hooker.findClass(names[i], sClassLoader);
             if (k == null) {
-                return null;                       // App 更新换了名字：降级
+                continue;                          // 这一版没这个名字：试下一个
             }
+            Boolean r = probeLoginGateOn(k);
+            if (r != null) {
+                if (!names[i].equals(sGateClass)) {
+                    Log.i("login: ①级类 = " + names[i] + "（候选 " + (i + 1) + "/" + names.length + "）");
+                }
+                sGateClass = names[i];
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /** 在已解析出来的类上取 `d()Z`。 */
+    private static Boolean probeLoginGateOn(Class<?> k) {
+        try {
             Object inst = instanceOf(k);
             Method d = k.getDeclaredMethod("d");
             if (d.getReturnType() != boolean.class && d.getReturnType() != Boolean.class) {
