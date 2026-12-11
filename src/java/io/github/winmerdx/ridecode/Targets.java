@@ -24,6 +24,9 @@
  *    （v1.7.0 起实际在用的只有 skip/observe；force 是留着给「恢复实验开关」的填表 API。）
  * 2. className 用**真实**类名（smali 路径或 `.class` 行核对过的），不要用字符串池猜的名字。
  *    `c.a` / `mb.k` 这类是混淆名，它们在 3.5.14 里可用；下个版本换字母时会在弹窗里报 MISSING。
+ *    **v1.0.1 起混淆名可以登记多个**：`.withAliases("lb.j")`（3.5.13 的名字），
+ *    再加 `TargetTable` 里按 versionCode 的精确映射；查找顺序 = 版本表 → className → 别名。
+ *    新版本不知道叫啥？跑 `scripts\drift-fingerprint.py`（docs/17）。
  * 3. paramTypes：
  *      null          → 按名字挂**所有重载**（methodName 通配；kind=A 家族时钩子体还会校验
  *                      事件对象的类名，避免误伤别的 EventBus 事件）
@@ -252,6 +255,13 @@ public final class Targets {
         /** 全限定类名。 */
         public final String className;
 
+        /**
+         * 候选类名（v1.0.1 版本自愈）。混淆名每次发版都会整体重排（mb→lb 这种），
+         * 这里按「新→旧」列出同一实现的其他名字；查找顺序是：版本表命中 → className → 本数组。
+         * null / 空数组 = 没有别名（A/B/PROBE 的类名不在混淆范围内，本来就不用）。
+         */
+        public final String[] classAliases;
+
         /** 方法名。 */
         public final String methodName;
 
@@ -289,6 +299,7 @@ public final class Targets {
             this.layer = layer;
             this.title = title;
             this.className = className;
+            this.classAliases = null;
             this.methodName = methodName;
             this.paramTypes = paramTypes;
             this.optional = optional;
@@ -325,6 +336,35 @@ public final class Targets {
                                   boolean optional, boolean enabled, int kind, String note) {
             return new Target(id, layer, title, className, methodName, paramTypes, optional, enabled,
                     kind, MODE_OBSERVE, PROC_MAIN, 0, null, note);
+        }
+
+        /**
+         * 追加候选类名（v1.0.1 版本自愈）：混淆名变了但实现没变时，靠它继续挂上。
+         * 返回**新实例**（字段仍然全 final，表本身不可变）。
+         */
+        public Target withAliases(String... aliases) {
+            Target copy = new Target(id, layer, title, className, methodName, paramTypes, optional,
+                    enabled, kind, mode, process, intValue, strValue, note);
+            return new Target(copy, aliases);
+        }
+
+        /** 带别名的私有拷贝构造。 */
+        private Target(Target src, String[] aliases) {
+            this.id = src.id;
+            this.layer = src.layer;
+            this.title = src.title;
+            this.className = src.className;
+            this.classAliases = aliases == null ? null : aliases.clone();
+            this.methodName = src.methodName;
+            this.paramTypes = src.paramTypes;
+            this.optional = src.optional;
+            this.enabled = src.enabled;
+            this.kind = src.kind;
+            this.mode = src.mode;
+            this.process = src.process;
+            this.intValue = src.intValue;
+            this.strValue = src.strValue;
+            this.note = src.note;
         }
 
         /* ------------------------------------------------ 文本 */
@@ -509,7 +549,7 @@ public final class Targets {
             Target.skip(
                     "G.bg.splash.restart",
                     LAYER_G,
-                    "阻断后台超时重启 · mb.j#c()",
+                    "阻断后台超时重启",
                     "mb.j",
                     "c",
                     new String[0],            // public c()V，零参
@@ -525,7 +565,10 @@ public final class Targets {
                             + "阈值来源：a()J = show_splash_interval_time(秒)*1000；"
                             + "时间戳来源：background_time(ms)。钩子只在「栈顶是乘车码页(TopActivity) "
                             + "且已登录(LoginState)」时跳过整个 c()；**不改 mb.h#D1 本身**（单一着力点，"
-                            + "便于用 ENABLE_G 一键回退）。"),
+                            + "便于用 ENABLE_G 一键回退）。")
+                    // v1.0.1 版本自愈：3.5.13(110) 里同一个 c()V 叫 lb.j（逐行相同，见 docs/16）。
+                    // 版本表 TargetTable 会先给出这一版核对过的名字，别名是「表里没有的版本」的兜底。
+                    .withAliases("lb.j", "mb.j"),
 
             /* ======================================================== T1-A 兄弟页（同一出口的复制品） */
             Target.skip(
@@ -568,8 +611,84 @@ public final class Targets {
                             + "用来证明「类解析→反射找方法→挂钩→弹窗」整条链路是通的。未知返回类型只观察。"),
     };
 
-    /* ------------------------------------------------------------ 追踪点表本体（v1.3.0） */
+    /* ------------------------------------------------ 版本自愈（v1.0.1）：候选名解析 */
 
+    /**
+     * 某个目标在指定版本下**依次尝试**的类名：版本表命中的名字 → 表里登记的名字 → 别名数组。
+     *
+     * <p>顺序是有意的：先信「这一版核对过的名字」，再退回「写表时的名字」，最后才是别名。
+     * 三者都失败 = 真的没这个人（或者 App 换了实现），弹窗照旧报 MISSING 并把候选列出来。
+     */
+    public static String[] candidateClassNames(Target t, int appVersionCode) {
+        if (t == null) {
+            return new String[0];
+        }
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+        String healed = SelfHeal.classNameFor(t.id, appVersionCode);
+        if (healed != null && healed.length() > 0) {
+            set.add(healed);                        // ① 运行期自愈（结构指纹）——版本漂移时最先信它
+        }
+        String fromTable = TargetTable.className(appVersionCode, t.id);
+        if (fromTable != null && fromTable.length() > 0) {
+            set.add(fromTable);
+        }
+        if (t.className != null && t.className.length() > 0) {
+            set.add(t.className);
+        }
+        if (t.classAliases != null) {
+            for (int i = 0; i < t.classAliases.length; i++) {
+                String a = t.classAliases[i];
+                if (a != null && a.length() > 0) {
+                    set.add(a);
+                }
+            }
+        }
+        return set.toArray(new String[0]);
+    }
+
+    /**
+     * 登录门（LoginState ①级）的候选类名：自愈 → 版本表 → 3.5.14 名 → 3.5.13 名。
+     * 拿不到就返回空数组（LoginState 会照常降级到 ②prefs）。
+     */
+    public static String[] loginClassCandidates(int appVersionCode) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+        String healed = SelfHeal.classNameFor("L", appVersionCode);
+        if (healed != null && healed.length() > 0) {
+            set.add(healed);
+        }
+        String fromTable = TargetTable.loginClass(appVersionCode);
+        if (fromTable != null && fromTable.length() > 0) {
+            set.add(fromTable);
+        }
+        set.add("mb.k");
+        set.add("lb.k");
+        return set.toArray(new String[0]);
+    }
+
+    /**
+     * 某个目标在指定版本下实际要匹配的参数类型：自愈命中的优先（如 3.5.13 的 hb.x），
+     * 否则用表里写的（ib.z），再不行还有 Hooker 的「唯一同名重载」兜底。
+     */
+    public static String[] effectiveParamTypes(Target t, int appVersionCode) {
+        if (t == null) {
+            return null;
+        }
+        String healed = SelfHeal.paramFor(t.id, appVersionCode);
+        if (healed != null && healed.length() > 0) {
+            return new String[]{healed};
+        }
+        // 版本表里的 A 层参数类型（3.5.13 是 hb.x）：只在 kind 是 A 家族时生效，
+        // 免得把别的目标的参数也改了。
+        if (t.kind == KIND_A_EXPIRY_EVENT && t.paramTypes != null && t.paramTypes.length == 1) {
+            String fromTable = TargetTable.eventParam(appVersionCode);
+            if (fromTable != null && fromTable.length() > 0) {
+                return new String[]{fromTable};
+            }
+        }
+        return t.paramTypes;
+    }
+
+    /* ------------------------------------------------------------ 追踪点表本体（v1.3.0） */
     /**
      * 观测层追踪点清单。顺序 = 安装顺序 = 日志里首次出现的顺序参考。
      *
