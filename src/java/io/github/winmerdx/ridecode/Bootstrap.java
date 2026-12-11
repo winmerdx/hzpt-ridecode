@@ -121,6 +121,7 @@ public final class Bootstrap {
             report.frameworkVersion = HookApi.frameworkVersion();
             ScanReport.set(report);
             fillAppVersion(report);
+            // 注：自愈**不再**在这里无条件触发（v1.1.0 起按需）——见下面首轮扫描之后那一小段。
 
             Log.i("bootstrap: backend=" + report.backend
                     + " api=" + report.apiVersion
@@ -154,6 +155,19 @@ public final class Bootstrap {
                 //       第一个页面 onStart 时 `mb.j#c()` 就要读它，晚一步 G 层就只能放行。
                 TopActivity.install();
                 Hooker.scan(cl, report, true, false);
+                // 2.1) v1.1.0 运行期自愈（**按需**）：首轮扫描有缺口才去扫目标 dex。
+                //      表/别名能全命中时完全不跑 —— 省掉一次 106 MB 的 origin.apk 抽取 + 0.7s 扫描。
+                //      自愈结果落地后，3) 的补扫会自动把缺的项补挂上。
+                if (sMainProcess && report.appVersionCode > 0) {
+                    if (report.primaryMissing() || report.missingRequiredCount() > 0) {
+                        Log.i("heal: 首轮有缺口（missing=" + report.missingRequiredCount()
+                                + " primaryMissing=" + report.primaryMissing() + "）→ 启动自愈");
+                        SelfHeal.ensure(sContext, report.appVersionCode);
+                    } else {
+                        Log.i("heal: 首轮全命中，跳过自愈（省一次 dex 扫描）");
+                        SelfHeal.markSkipped("首轮全命中");
+                    }
+                }
                 // 2.5) 环境探针 + 登录态：只做存在性检查 / 三级降级判定，不挂钩。
                 collectEnvProbes(report, cl);
                 report.loginNote = LoginState.describe();
